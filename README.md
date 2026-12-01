@@ -52,6 +52,10 @@ cargo build --release          # 或在本机双击 build.bat（已配好 gnu �
 
 日常使用双击 `start.bat` 即可：产物不存在时它会先构建，再以独立窗口的方式拉起。
 
+> **单独拷走 exe 时记得带上 `WebView2Loader.dll`。** 本机 gnu 工具链是动态加载它的，
+> 只拷 exe 会因缺 DLL 直接启动失败（进程秒退、无任何提示）。CI 的 MSVC 产物是单文件，
+> 没有这个约束。
+
 本机没有 MSVC，用 `x86_64-pc-windows-gnu` + `rust-lld`：`.cargo/config.toml`
 指定链接器，`dlltool/as/windres` 来自便携 binutils（见 `build.bat` 里的 PATH）。
 有 MSVC 的机器把 `.cargo/config.toml` 删掉直接 `cargo build --release` 即可。
@@ -61,6 +65,7 @@ cargo build --release          # 或在本机双击 build.bat（已配好 gnu �
 | 命令 / 环境变量 | 作用 |
 | --- | --- |
 | `cc-usage-float.exe --probe` | 不启动界面，打印 today/7d/30d/all 的汇总、按模型、按天、最近明细 |
+| `cc-usage-float.exe --sync-pricing` | 不弹窗同步定价表，退出码 0 = 成功（写 `%APPDATA%\io.ccusage.float\pricing.json`） |
 | `CCUF_EXPAND=1` | 启动即展开，便于截图复核 |
 | `CCUF_GPU=1` | 打开 WebView2 硬件加速（默认关，省一个 ~80 MB 的 GPU 进程） |
 | `--autostart=on\|off\|status` | 开启 / 关闭开机自启动，或查询状态；处理完直接退出。退出码 0 = 已生效 / 已开启、1 = 未生效 / 未开启。在 Tauri 启动前处理，应用运行时也能用 |

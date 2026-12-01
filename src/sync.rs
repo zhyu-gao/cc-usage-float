@@ -35,6 +35,16 @@ fn provider_rank(id: &str) -> usize {
 
 fn agent() -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(60));
+
+    // ureq 只开 native-tls 特性时，默认仍是「无 TLS」的快捷路径：
+    // https 必须把 connector 显式挂到 Agent 上，否则报 no TLS backend is configured。
+    match native_tls::TlsConnector::builder().build() {
+        Ok(tls) => {
+            builder = builder.tls_connector(std::sync::Arc::new(tls));
+        }
+        Err(e) => eprintln!("TLS 初始化失败: {}", e),
+    }
+
     let proxy = std::env::var("HTTPS_PROXY")
         .or_else(|_| std::env::var("https_proxy"))
         .or_else(|_| std::env::var("HTTP_PROXY"));
@@ -73,7 +83,8 @@ pub fn run(app: AppHandle) {
     }
 }
 
-fn sync(file: &std::path::Path) -> Result<usize, String> {
+/// 同步到指定 pricing.json；返回写入的模型数。CLI 与菜单共用这一条路径。
+pub fn sync(file: &std::path::Path) -> Result<usize, String> {
     let body: Value = agent()
         .get("https://models.dev/api.json")
         .call()

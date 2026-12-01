@@ -125,6 +125,14 @@ pub fn get_snapshot(app: &AppHandle, preset: &str, force: bool) -> Snapshot {
 
 pub fn ui_state(app: &AppHandle, snapshot: Option<Snapshot>) -> Value {
     let st = app.state::<AppState>();
+    // 调试版用 try_lock：一旦有人在持锁状态下调用本函数（Mutex 不可重入，
+    // 会静默死锁把 UI 线程卡死），这里直接 panic 把问题暴露在开发阶段。
+    #[cfg(debug_assertions)]
+    let g = st
+        .inner
+        .try_lock()
+        .expect("ui_state 被重入调用：调用方仍持有 inner 锁，会死锁");
+    #[cfg(not(debug_assertions))]
     let g = st.inner.lock().unwrap();
     let rate = g.pricing.usd_to_cny;
     json!({

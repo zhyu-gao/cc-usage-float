@@ -272,6 +272,24 @@ fn main() {
     if let Some(code) = handle_autostart_cli() {
         std::process::exit(code);
     }
+    // 无界面同步定价：不弹窗，只用退出码反馈（0 成功 / 1 失败），方便脚本或排查用
+    if std::env::args().any(|a| a == "--sync-pricing") {
+        let path = std::env::var("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join("io.ccusage.float")
+            .join("pricing.json");
+        match crate::sync::sync(&path) {
+            Ok(n) => {
+                eprintln!("synced {} models -> {}", n, path.display());
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("sync failed: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
     if std::env::args().any(|a| a == "--probe") {
         probe();
         return;
@@ -308,6 +326,18 @@ fn main() {
 
             window::create(&handle)?;
             state::start_refresh_loop(handle.clone());
+
+            // 仅调试版：CCUF_MENU_CMD=opacity_70 之类，启动后触发一次菜单命令。
+            // 用来验证菜单分支不会让 UI 线程死锁（发布版不含这段）。
+            #[cfg(debug_assertions)]
+            if let Ok(cmd) = std::env::var("CCUF_MENU_CMD") {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    let inner = h.clone();
+                    let _ = h.run_on_main_thread(move || crate::menu::handle(&inner, &cmd));
+                });
+            }
 
             // 仅用于截图自检：CCUF_EXPAND=1 时启动即展开
             if std::env::var("CCUF_EXPAND").ok().as_deref() == Some("1") {

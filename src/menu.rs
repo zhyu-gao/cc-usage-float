@@ -199,20 +199,27 @@ pub fn handle(app: &AppHandle, id: &str) {
         }
         "quit" => app.exit(0),
         other => {
+            // 注意：这里的写操作必须单独成块，锁在 push_state 之前释放。
+            // push_state -> ui_state 会再拿一次 inner 锁，Mutex 不可重入，
+            // 持锁调用会直接死锁（表现就是点菜单后窗口卡住）。
             if let Some(rest) = other.strip_prefix("refresh_") {
                 if let Ok(sec) = rest.parse::<f64>() {
-                    let st = app.state::<AppState>();
-                    let mut g = st.inner.lock().unwrap();
-                    g.cfg.refresh_seconds = sec;
-                    crate::config::save(&g.config_file, &g.cfg);
+                    {
+                        let st = app.state::<AppState>();
+                        let mut g = st.inner.lock().unwrap();
+                        g.cfg.refresh_seconds = sec;
+                        crate::config::save(&g.config_file, &g.cfg);
+                    }
                     crate::state::push_state(app, None);
                 }
             } else if let Some(rest) = other.strip_prefix("opacity_") {
                 if let Ok(pct) = rest.parse::<f64>() {
-                    let st = app.state::<AppState>();
-                    let mut g = st.inner.lock().unwrap();
-                    g.cfg.opacity = (pct / 100.0).clamp(0.4, 1.0);
-                    crate::config::save(&g.config_file, &g.cfg);
+                    {
+                        let st = app.state::<AppState>();
+                        let mut g = st.inner.lock().unwrap();
+                        g.cfg.opacity = (pct / 100.0).clamp(0.4, 1.0);
+                        crate::config::save(&g.config_file, &g.cfg);
+                    }
                     crate::state::push_state(app, None);
                 }
             }
