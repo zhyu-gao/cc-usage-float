@@ -1,8 +1,11 @@
 @echo off
-chcp 65001 >nul
+rem Launch the floating window. Builds first if the exe is missing.
+rem Uses start so no console window stays attached.
 cd /d "%~dp0"
-if not exist node_modules (
-  echo 首次运行，先安装依赖...
-  call npm install --no-audit --no-fund
+
+if not exist "target\release\cc-usage-float.exe" (
+  echo cc-usage-float.exe not found, building...
+  call "%~dp0build.bat" || exit /b 1
 )
-start "" "%~dp0node_modules\electron\dist\electron.exe" "%~dp0."
+
+start "" "target\release\cc-usage-float.exe"

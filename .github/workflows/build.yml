@@ -1,8 +1,7 @@
 name: build
 
-# 只有推送 tag v* 才构建：创建 GitHub Release 并上传 exe
-# 普通分支提交（含 main）不再触发任何构建
-# 也可以在 Actions 页面手动触发（只出 artifact，不发布 Release）
+# 推送 tag v* 时构建并发布 Release；普通分支提交不触发。
+# 也可以在 Actions 页面手动触发（只出 artifact，不发布 Release）。
 on:
   push:
     tags: ['v*']
@@ -18,55 +17,94 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  # 先卡版本号：tag、tauri.conf.json、Cargo.toml 三处必须一致，
+  # 否则产物文件名和 Release 标题会对不上
+  check-version:
+    name: version
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-
-      # package-lock 里的 resolved 指向 npmmirror（本地生成），显式声明避免 CI 走默认源拉不到
-      - name: Install dependencies
-        run: npm ci
-        env:
-          npm_config_registry: https://registry.npmmirror.com
-
-      # 防止 tag 与 package.json 版本漂移，产物文件名和 Release 标题才对得上
-      - name: Check tag matches package.json
+      - name: Check tag matches manifests
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
-          pkg_version=$(node -p "require('./package.json').version")
-          tag_version="${GITHUB_REF_NAME#v}"
-          echo "package.json=$pkg_version tag=$tag_version"
-          if [ "$pkg_version" != "$tag_version" ]; then
-            echo "::error::tag v$tag_version does not match package.json $pkg_version"
-            exit 1
-          fi
+          tag="${GITHUB_REF_NAME#v}"
+          conf=$(jq -r .version tauri.conf.json)
+          cargo_ver=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "(.*)"$/\1/')
+          echo "tag=$tag tauri.conf.json=$conf Cargo.toml=$cargo_ver"
+          for v in "$conf" "$cargo_ver"; do
+            if [ "$v" != "$tag" ]; then
+              echo "::error::版本不一致：tag=v$tag，清单里是 $v"
+              exit 1
+            fi
+          done
 
-      - name: Build portable exe
-        run: npx electron-builder --win portable --publish never
-        env:
-          # CI 上没有代码签名证书，跳过证书探测
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  rust:
+    name: rust
+    needs: check-version
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # windows-latest 自带 MSVC 与 WebView2 运行时；
+      # .cargo/config.toml 里只配了 x86_64-pc-windows-gnu 的链接器，
+      # 不影响这里的 msvc 默认目标
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build release exe
+        run: cargo build --release
+
+      # 打包后的 exe 直接跑一次 --probe（不建窗口，只走扫描）：退出码非 0 说明
+      # 内置定价表或扫描器在干净环境下会崩，比「文件存在」有意义得多
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $exe = "target/release/cc-usage-float.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--probe" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "probe 退出码 $($p.ExitCode)" }
+          Write-Host "probe ok (exit 0)"
+
+      - name: Rename artifact
+        shell: pwsh
+        run: |
+          $ver = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item target/release/cc-usage-float.exe "out/cc-usage-float-$ver-x64.exe"
+          Get-ChildItem out
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: cc-usage-float-${{ github.ref_name }}
-          path: dist/*.exe
+          name: cc-usage-float
+          path: out/*.exe
           if-no-files-found: error
           retention-days: 30
 
+  release:
+    name: release
+    needs: rust
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: cc-usage-float
+          path: artifacts
+
       - name: Publish to release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.exe
+          files: artifacts/*.exe
           generate_release_notes: true
           fail_on_unmatched_files: true

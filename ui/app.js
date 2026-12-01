@@ -10,6 +10,8 @@ const els = {
   mReq: document.getElementById('m-req'),
   mTokens: document.getElementById('m-tokens'),
   mHit: document.getElementById('m-hit'),
+  cardCost: document.getElementById('card-cost'),
+  cardTokens: document.getElementById('card-tokens'),
   bars: document.getElementById('bars'),
   chartTitle: document.getElementById('chart-title'),
   chartSub: document.getElementById('chart-sub'),
@@ -20,6 +22,7 @@ const els = {
   footUpdated: document.getElementById('foot-updated'),
   ranges: document.getElementById('ranges'),
   btnCurrency: document.getElementById('btn-currency'),
+  btnTheme: document.getElementById('btn-theme'),
   btnRefresh: document.getElementById('btn-refresh'),
   btnMenu: document.getElementById('btn-menu'),
 };
@@ -27,6 +30,7 @@ const els = {
 let state = null;
 let currency = localStorage.getItem('ccuf-currency') || 'USD';
 let rate = 7.2;
+let defaultChartSub = '';
 
 const RANGE_LABEL = { today: '今日', '7d': '近 7 天', '30d': '近 30 天', all: '全部' };
 
@@ -41,18 +45,23 @@ function compact(n) {
   return String(Math.round(n));
 }
 
+function moneyParts(usd, digits = 2) {
+  const sym = currency === 'CNY' ? '¥' : '$';
+  const val = (currency === 'CNY' ? usd * rate : usd).toFixed(digits);
+  return { sym, val, full: sym + val };
+}
+
 function money(usd, digits = 2) {
-  if (currency === 'CNY') return '¥' + (usd * rate).toFixed(digits);
-  return '$' + usd.toFixed(digits);
+  return moneyParts(usd, digits).full;
 }
 
 /** 主数字：超过千元去掉小数，字符太长时缩字号，避免撑破小胶囊 */
 function setAmount(el, usd) {
   const digits = usd >= 1000 ? 0 : 2;
-  const text = money(usd, digits);
-  el.textContent = text;
-  el.classList.toggle('long', text.length > 6);
-  el.classList.toggle('xlong', text.length > 8);
+  const { sym, val, full } = moneyParts(usd, digits);
+  el.innerHTML = `<span class="cur-sym">${sym}</span>${esc(val)}`;
+  el.classList.toggle('long', full.length > 6);
+  el.classList.toggle('xlong', full.length > 8);
 }
 
 function pct(v) {
@@ -73,6 +82,7 @@ function esc(s) {
 
 function ago(ts) {
   const d = Math.max(0, Date.now() - ts) / 1000;
+  if (d < 5) return '刚刚';
   if (d < 60) return Math.round(d) + ' 秒前';
   if (d < 3600) return Math.round(d / 60) + ' 分钟前';
   return Math.round(d / 3600) + ' 小时前';
@@ -85,9 +95,11 @@ function render(next) {
   card.classList.toggle('expanded', !!next.expanded);
   // 贴边后缩成的小胶囊：只留金额，形态接近刘海 / 灵动岛
   card.classList.toggle('mini', !!next.mini && !next.expanded);
-  // 贴边且未展开：统一走深色玻璃，胶囊和收起态之间不再在黑白之间跳
+  // 贴边且未展开：与展开后沿用同一套配色，只收紧圆角和布局
   card.classList.toggle('docked', !!next.edge && !next.expanded);
   card.dataset.theme = next.theme || 'light';
+  // 通过 body 整体 opacity 调节透明度（窗口本身全透明，不依赖额外 Win32 调用）。
+  document.body.style.opacity = String(next.opacity == null ? 1 : next.opacity);
   // 贴顶时在卡片两侧画内凹肩线（用 body 的 12px 内边距作画布），
   // 同时由 CSS 去掉顶部内边距，让卡片真正贴住屏幕边缘
   document.body.dataset.dock = next.edge === 'top' ? '1' : '';
@@ -121,6 +133,8 @@ function render(next) {
   els.mReq.textContent = String(sum.requests);
   els.mTokens.textContent = compact(sum.tokens);
   els.mHit.textContent = sum.requests ? pct(sum.hitRate) : '—';
+  els.cardCost.title = sum.requests ? `均次花费 ${money(sum.avgCost, 4)}` : '';
+  els.cardTokens.title = `输入 ${compact(sum.input)} · 输出 ${compact(sum.output)} · 缓存读 ${compact(sum.cacheRead)}`;
 
   for (const btn of els.ranges.querySelectorAll('[data-range]')) {
     btn.classList.toggle('active', btn.dataset.range === next.range);
@@ -130,7 +144,7 @@ function render(next) {
   renderBars(s);
   renderTable(s);
   els.footUpdated.textContent = '更新于 ' + ago(s.generatedAt);
-  els.footSources.textContent = `日志 codex ${s.sources.codexFiles} · claude ${s.sources.claudeFiles}`;
+  els.footSources.textContent = `日志 Codex ${s.sources.codexFiles} · Claude ${s.sources.claudeFiles}`;
 }
 
 function renderBars(s) {
@@ -138,14 +152,16 @@ function renderBars(s) {
   const max = Math.max(1e-9, ...buckets.map((b) => b.cost));
   els.chartTitle.textContent = s.range.bucket === 'hour' ? '按小时花费' : '按天花费';
   const total = s.summary.cost;
-  els.chartSub.textContent = total ? `${money(total, 2)} 合计` : '';
+  defaultChartSub = total ? `${money(total, 2)} 合计` : '';
+  els.chartSub.textContent = defaultChartSub;
 
   els.bars.innerHTML = buckets
     .map((b) => {
       const h = b.cost > 0 ? Math.max(3, Math.round((b.cost / max) * 54)) : 2;
       const cls = b.cost > 0 ? 'bar' : 'bar zero';
       const tip = `${b.label} · ${money(b.cost, 4)} · ${b.requests} 次 · ${compact(b.tokens)} tokens`;
-      return `<div class="${cls}" style="height:${h}px" title="${esc(tip)}"></div>`;
+      const summary = `${b.label} · ${money(b.cost, 3)} · ${b.requests} 次`;
+      return `<div class="${cls}" style="height:${h}px" title="${esc(tip)}" data-summary="${esc(summary)}"></div>`;
     })
     .join('');
 
@@ -184,7 +200,7 @@ function renderTable(s) {
         `<td class="c-num">${r.input.toLocaleString()}</td>` +
         `<td class="c-num">${r.output.toLocaleString()}</td>` +
         `<td class="c-num">${compact(r.cacheRead)}</td>` +
-        `<td class="c-num">${r.priced ? money(r.cost, 4) : '<span title="该模型没有定价">—</span>'}</td>` +
+        `<td class="c-num c-cost">${r.priced ? money(r.cost, 4) : '<span title="该模型没有定价">—</span>'}</td>` +
         `<td class="c-num">${ttft}</td>` +
         `<td class="c-num">${r.speed ? r.speed.toFixed(0) + '/s' : '—'}</td>` +
         '</tr>'
@@ -202,7 +218,7 @@ card.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   if (e.target.closest('button')) return;
   down = true;
-  window.api.dragStart({ mx: e.screenX, my: e.screenY });
+  window.api.dragStart();
 });
 
 function endDrag() {
@@ -222,6 +238,12 @@ card.addEventListener('contextmenu', (e) => {
 
 els.btnMenu.addEventListener('click', () => window.api.showMenu());
 
+els.btnTheme.addEventListener('click', () => {
+  const nextTheme = card.dataset.theme === 'dark' ? 'light' : 'dark';
+  window.api.setTheme(nextTheme);
+  card.dataset.theme = nextTheme;
+});
+
 els.btnRefresh.addEventListener('click', async () => {
   els.btnRefresh.classList.add('spin');
   await window.api.refresh();
@@ -238,6 +260,17 @@ els.btnCurrency.addEventListener('click', () => {
   currency = currency === 'CNY' ? 'USD' : 'CNY';
   localStorage.setItem('ccuf-currency', currency);
   if (state) render(state);
+});
+
+els.bars.addEventListener('mouseover', (e) => {
+  const bar = e.target.closest('.bar');
+  if (bar && bar.dataset.summary) {
+    els.chartSub.textContent = bar.dataset.summary;
+  }
+});
+
+els.bars.addEventListener('mouseleave', () => {
+  els.chartSub.textContent = defaultChartSub;
 });
 
 // 滚轮切时间范围（收起态也能用），Esc 收起
@@ -260,7 +293,8 @@ window.addEventListener('keydown', (e) => {
 });
 
 // 双击标题区切主题，方便对比浅色 / 深色
-document.querySelector('.head').addEventListener('dblclick', () => {
+document.querySelector('.head').addEventListener('dblclick', (e) => {
+  if (e.target.closest('button')) return;
   const nextTheme = card.dataset.theme === 'dark' ? 'light' : 'dark';
   window.api.setTheme(nextTheme);
   card.dataset.theme = nextTheme;
