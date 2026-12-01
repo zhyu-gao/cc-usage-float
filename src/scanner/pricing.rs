@@ -85,10 +85,18 @@ pub fn parse_str(text: &str) -> PricingTable {
             return empty_table();
         }
     };
-    let mut models = raw.models;
+    let mut models: HashMap<String, PricingEntry> = raw
+        .models
+        .into_iter()
+        .filter(|(k, _)| !k.is_empty())
+        .map(|(k, v)| (k.to_lowercase(), v))
+        .collect();
     // overrides 优先，且与 models 同等对待
     if let Some(ov) = raw.overrides {
         for (k, v) in ov {
+            if k.is_empty() {
+                continue;
+            }
             if let Ok(entry) = serde_json::from_value::<PricingEntry>(v) {
                 models.insert(k.to_lowercase(), entry);
             }
@@ -163,7 +171,7 @@ pub fn find_pricing<'a>(table: &'a PricingTable, model_id: &str) -> Option<(&'a 
     }
     let mut best: Option<(&String, &PricingEntry)> = None;
     for (k, v) in table.models.iter() {
-        if name.starts_with(k.as_str()) && best.map_or(true, |(bk, _)| k.len() > bk.len()) {
+        if !k.is_empty() && name.starts_with(k.as_str()) && best.map_or(true, |(bk, _)| k.len() > bk.len()) {
             best = Some((k, v));
         }
     }
@@ -189,4 +197,26 @@ pub fn compute_cost(app_type: &str, usage: &super::Usage, pricing: Option<&Prici
         + cache_write * p.cache_write)
         / m;
     Cost { total }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_str_normalizes_keys_and_applies_overrides() {
+        let json = r#"{
+            "models": {
+                "GPT-5": { "input": 2.0, "output": 10.0 },
+                "": { "input": 99.0, "output": 99.0 }
+            },
+            "overrides": {
+                "GPT-5": { "input": 1.5, "output": 8.0 }
+            }
+        }"#;
+        let table = parse_str(json);
+        let (_, entry) = find_pricing(&table, "openai/gpt-5-2026-01-01").expect("should match gpt-5");
+        assert_eq!(entry.input, 1.5);
+        assert!(find_pricing(&table, "unpriced-model").is_none());
+    }
 }

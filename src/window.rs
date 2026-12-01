@@ -126,6 +126,18 @@ fn clamp_x(x: i32, w: i32, area: &Rect, inset: i32) -> i32 {
     (area.x - inset).max((area.x + area.w - w + inset).min(x))
 }
 
+fn free_drag_target(cur: Rect, area: &Rect, scale: f64, lw: f64, lh: f64) -> Rect {
+    let w = (lw * scale).round() as i32;
+    let h = (lh * scale).round() as i32;
+    let inset = (EDGE_INSET as f64 * scale).round() as i32;
+    Rect {
+        x: clamp_x(cur.x, w, area, inset),
+        y: clamp_y(cur.y, h, area),
+        w,
+        h,
+    }
+}
+
 fn edge_x(edge: Option<&str>, w: i32, area: &Rect, inset: i32) -> Option<i32> {
     match edge {
         Some("left") => Some(area.x - inset),
@@ -205,8 +217,7 @@ fn lerp(a: i32, b: i32, e: f64) -> i32 {
 
 fn animate_bounds(app: &AppHandle, win: &WebviewWindow, target: Rect, duration_ms: u64, overshoot: bool) {
     let st = app.state::<AppState>();
-    st.cancel_animation();
-    let epoch = st.anim.load(Ordering::SeqCst);
+    let epoch = st.cancel_animation();
     let start = current_bounds(win);
     let win = win.clone();
     let app = app.clone();
@@ -334,6 +345,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     {
         let st = app.state::<AppState>();
         let mut g = st.inner.lock().unwrap();
+        g.cfg.expanded = expanded;
         g.cfg.x = Some(target.x);
         g.cfg.y = Some(target.y);
     }
@@ -399,14 +411,14 @@ pub fn snap_to_edge(app: &AppHandle, animate: bool) -> Option<String> {
     }
     let edge = edge?;
 
-    let (cfg2, mini) = {
+    let (cfg2, expanded, mini) = {
         let st = app.state::<AppState>();
         let mut g = st.inner.lock().unwrap();
         g.cfg.edge = Some(edge.to_string());
         g.mini = g.cfg.auto_hide && !g.expanded;
-        (g.cfg.clone(), g.mini)
+        (g.cfg.clone(), g.expanded, g.mini)
     };
-    let target = shape_bounds(&win, &cfg2, cfg2.expanded, mini);
+    let target = shape_bounds(&win, &cfg2, expanded, mini);
     {
         let st = app.state::<AppState>();
         let mut g = st.inner.lock().unwrap();
@@ -553,21 +565,19 @@ pub fn drag_end(app: &AppHandle) {
         g.cfg.edge = None;
     }
     if snap_to_edge(app, true).is_none() {
-        // 没吸上边：恢复收起态尺寸，避免停在胶囊尺寸却仍按 mini 管理
+        // 没吸上边：退出胶囊态，按当前 expanded 状态维持展开或收起尺寸
+        let (cfg_snapshot, expanded) = {
+            let mut g = st.inner.lock().unwrap();
+            g.mini = false;
+            (g.cfg.clone(), g.expanded)
+        };
+        let (lw, lh) = logical_size(&cfg_snapshot, expanded, false);
         let scale = win.scale_factor().unwrap_or(1.0);
         let b = current_bounds(&win);
-        let w = (COLLAPSED.0 * scale).round() as i32;
-        let h = (COLLAPSED.1 * scale).round() as i32;
         let area = work_area_at(b.x + b.w / 2, b.y + b.h / 2);
-        let target = Rect {
-            x: clamp_x(b.x, w, &area, (EDGE_INSET as f64 * scale).round() as i32),
-            y: clamp_y(b.y, h, &area),
-            w,
-            h,
-        };
+        let target = free_drag_target(b, &area, scale, lw, lh);
         set_bounds(&win, target);
         let mut g = st.inner.lock().unwrap();
-        g.mini = false;
         g.cfg.x = Some(target.x);
         g.cfg.y = Some(target.y);
         crate::config::save(&g.config_file, &g.cfg);
@@ -591,5 +601,53 @@ pub fn show_existing(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.set_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_drag_preserves_expanded_dimensions_and_clamps() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1040,
+        };
+        let cfg = Config::default();
+
+        let (ew, eh) = logical_size(&cfg, true, false);
+        assert_eq!((ew, eh), EXPANDED);
+        let exp = free_drag_target(
+            Rect {
+                x: 400,
+                y: 200,
+                w: 560,
+                h: 660,
+            },
+            &area,
+            1.0,
+            ew,
+            eh,
+        );
+        assert_eq!((exp.w, exp.h), (560, 660));
+
+        let (cw, ch) = logical_size(&cfg, false, false);
+        assert_eq!((cw, ch), COLLAPSED);
+        let col = free_drag_target(
+            Rect {
+                x: 500,
+                y: 200,
+                w: 216,
+                h: 62,
+            },
+            &area,
+            1.0,
+            cw,
+            ch,
+        );
+        assert_eq!((col.w, col.h), (272, 106));
     }
 }

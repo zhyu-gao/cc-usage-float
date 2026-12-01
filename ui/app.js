@@ -31,6 +31,8 @@ let state = null;
 let currency = localStorage.getItem('ccuf-currency') || 'USD';
 let rate = 7.2;
 let defaultChartSub = '';
+let lastRenderedSnap = null;
+let lastRenderedCurrency = null;
 
 const RANGE_LABEL = { today: '今日', '7d': '近 7 天', '30d': '近 30 天', all: '全部' };
 
@@ -91,7 +93,11 @@ function ago(ts) {
 // ---------------------------------------------------------------- 渲染
 
 function render(next) {
-  state = next;
+  // push_state(app, None) 在展开/切主题/改透明度/贴边时不带 snapshot，
+  // 需保留上一份已收到的 snapshot，避免清空缓存或首次展开时面板空白。
+  const s = next.snapshot || (state && state.snapshot) || null;
+  state = s ? { ...next, snapshot: s } : next;
+
   card.classList.toggle('expanded', !!next.expanded);
   // 贴边后缩成的小胶囊：只留金额，形态接近刘海 / 灵动岛
   card.classList.toggle('mini', !!next.mini && !next.expanded);
@@ -107,7 +113,6 @@ function render(next) {
   if (next.edge) card.dataset.edge = next.edge;
   else delete card.dataset.edge;
 
-  const s = next.snapshot;
   if (!s) return;
   if (next.pricingRate) rate = next.pricingRate;
 
@@ -141,8 +146,12 @@ function render(next) {
   }
   els.btnCurrency.textContent = currency === 'CNY' ? '¥ CNY' : '$ USD';
 
-  renderBars(s);
-  renderTable(s);
+  if (s !== lastRenderedSnap || currency !== lastRenderedCurrency) {
+    renderBars(s);
+    renderTable(s);
+    lastRenderedSnap = s;
+    lastRenderedCurrency = currency;
+  }
   els.footUpdated.textContent = '更新于 ' + ago(s.generatedAt);
   els.footSources.textContent = `日志 Codex ${s.sources.codexFiles} · Claude ${s.sources.claudeFiles}`;
 }

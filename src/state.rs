@@ -33,8 +33,8 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn cancel_animation(&self) {
-        self.anim.fetch_add(1, Ordering::SeqCst);
+    pub fn cancel_animation(&self) -> u64 {
+        self.anim.fetch_add(1, Ordering::SeqCst) + 1
     }
 }
 

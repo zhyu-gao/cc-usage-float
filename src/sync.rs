@@ -192,6 +192,12 @@ pub fn sync(file: &std::path::Path) -> Result<usize, String> {
     });
 
     let text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+    if let Some(parent) = file.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目录 {} 失败: {}", parent.display(), e))?;
+        }
+    }
     std::fs::write(file, text).map_err(|e| format!("写入 {} 失败: {}", file.display(), e))?;
     Ok(count)
 }
