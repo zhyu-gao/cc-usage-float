@@ -176,7 +176,7 @@ cargo build --release          # 或在本机双击 build.bat（已配好 gnu �
 | job | 作用 |
 | --- | --- |
 | `check-version` | 校验 tag 与 `tauri.conf.json` / `Cargo.toml` 三处版本一致 |
-| `rust` | 在 `windows-latest` 上跑 `cargo test` + `cargo build --release` + `--probe` 冒烟测试，出 `cc-usage-float-<ver>-x64.exe` |
+| `rust` | 在 `windows-latest` 上跑 `cargo test` + `cargo build --release` + `--probe` 冒烟测试，出 `cc-usage-float.exe` |
 | `release` | 构建成功后创建 GitHub Release 并上传 exe |
 
 | 触发 | 结果 |

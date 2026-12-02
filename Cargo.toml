@@ -1,6 +1,6 @@
 [package]
 name = "cc-usage-float"
-version = "0.3.2"
+version = "0.3.3"
 description = "Codex / Claude Code 本地用量悬浮窗（Rust + Tauri）"
 authors = ["zhenyu_gao"]
 edition = "2021"

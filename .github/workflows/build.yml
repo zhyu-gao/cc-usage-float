@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   # 先卡版本号：tag、tauri.conf.json、Cargo.toml 三处必须一致，
-  # 否则产物文件名和 Release 标题会对不上
+  # 否则 EXE 内嵌版本信息与 Release 标题会对不上
   check-version:
     name: version
     runs-on: ubuntu-latest
@@ -74,19 +74,11 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "probe 退出码 $($p.ExitCode)" }
           Write-Host "probe ok (exit 0)"
 
-      - name: Rename artifact
-        shell: pwsh
-        run: |
-          $ver = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item target/release/cc-usage-float.exe "out/cc-usage-float-$ver-x64.exe"
-          Get-ChildItem out
-
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: cc-usage-float
-          path: out/*.exe
+          path: target/release/cc-usage-float.exe
           if-no-files-found: error
           retention-days: 30
 
