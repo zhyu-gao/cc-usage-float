@@ -1,12 +1,10 @@
 @echo off
-chcp 65001 >nul
-rem 启动悬浮窗。产物不存在时先调 build.bat 构建一次。
-rem 用 start 拉起，控制台窗口不会一直挂着。
+rem Launch the floating window. Build first if out\cc-usage-float.exe does not exist.
 cd /d "%~dp0"
 
-if not exist "target\release\cc-usage-float.exe" (
-  echo 未找到 target\release\cc-usage-float.exe，先构建...
+if not exist "out\cc-usage-float.exe" (
+  echo out\cc-usage-float.exe not found, building...
   call "%~dp0build.bat" || exit /b 1
 )
 
-start "" "target\release\cc-usage-float.exe"
+start "" "%~dp0out\cc-usage-float.exe"

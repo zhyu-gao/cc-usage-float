@@ -7,18 +7,14 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-# softprops/action-gh-release 需要写 Release 的权限
 permissions:
   contents: write
 
-# 同一 tag 连续触发时，取消上一次未完成的构建
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # 先卡版本号：tag、tauri.conf.json、Cargo.toml 三处必须一致，
-  # 否则 EXE 内嵌版本信息与 Release 标题会对不上
   check-version:
     name: version
     runs-on: ubuntu-latest
@@ -26,51 +22,53 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Check tag matches manifests
+      - name: Check tag matches version sources
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          conf=$(jq -r .version tauri.conf.json)
-          cargo_ver=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "(.*)"$/\1/')
-          echo "tag=$tag tauri.conf.json=$conf Cargo.toml=$cargo_ver"
-          for v in "$conf" "$cargo_ver"; do
+          code_ver=$(grep -m1 'appVersion = ' main.go | sed -E 's/.*"([^"]+)".*/\1/')
+          manifest_ver=$(grep -m1 'assemblyIdentity version=' app.manifest | sed -E 's/.*version="([0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?".*/\1/')
+          echo "tag=$tag main.go=$code_ver app.manifest=$manifest_ver"
+          for v in "$code_ver" "$manifest_ver"; do
             if [ "$v" != "$tag" ]; then
-              echo "::error::版本不一致：tag=v$tag，清单里是 $v"
+              echo "::error::版本不一致：tag=v$tag，工程里写的是 $v"
               exit 1
             fi
           done
 
-  rust:
-    name: rust
+  go:
+    name: go
     needs: check-version
     runs-on: windows-latest
+    env:
+      CGO_ENABLED: '0'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # windows-latest 自带 MSVC 与 WebView2 运行时；
-      # .cargo/config.toml 里只配了 x86_64-pc-windows-gnu 的链接器，
-      # 不影响这里的 msvc 默认目标
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./... -count=1
 
-      - name: Run tests
-        run: cargo test
+      - name: Build release exe (pure Go, CGO_ENABLED=0)
+        run: go build -trimpath -ldflags "-s -w -H windowsgui" -o out/cc-usage-float.exe .
 
-      - name: Build release exe
-        run: cargo build --release
-
-      # 打包后的 exe 直接跑一次 --probe（不建窗口，只走扫描）：退出码非 0 说明
-      # 内置定价表或扫描器在干净环境下会崩，比「文件存在」有意义得多
-      - name: Smoke test
+      # 只拷单个 exe 到干净目录运行 --probe，验证单文件（内置 WebView2Loader / 定价表 / UI）可用
+      - name: Smoke test single-file exe
         shell: pwsh
         run: |
-          $exe = "target/release/cc-usage-float.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList "--probe" -Wait -PassThru
+          $dir = Join-Path $env:RUNNER_TEMP "ccuf-smoke"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "out/cc-usage-float.exe" (Join-Path $dir "cc-usage-float.exe")
+          $exe = Join-Path $dir "cc-usage-float.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--probe" -WorkingDirectory $dir -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "probe 退出码 $($p.ExitCode)" }
           Write-Host "probe ok (exit 0)"
 
@@ -78,13 +76,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cc-usage-float
-          path: target/release/cc-usage-float.exe
+          path: out/cc-usage-float.exe
           if-no-files-found: error
           retention-days: 30
 
   release:
     name: release
-    needs: rust
+    needs: go
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

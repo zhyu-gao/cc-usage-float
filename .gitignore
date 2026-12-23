@@ -1,8 +1,14 @@
-# Rust / Tauri
-target/
+# 旧 Rust 构建缓存（可从 git 历史恢复，确认不需要后可手动删除释放空间）
+/target/
 
-# 构建 / 打包产物
-out/
+# Go / 构建产物
+/out/
+*.exe
+*.test
+*.prof
+coverage.out
+
+# 发布目录
 release/
 build/
 
@@ -15,11 +21,8 @@ data/config.json
 Thumbs.db
 desktop.ini
 .vscode/
-.idea/
 
-# 本地内部工作目录（工具缓存、会话记忆）
+# 本地内部工作目录（工具缓存、会话记忆、临时自检脚本与截图）
 .workbuddy/
-
-# 临时截图与本地临时目录
-docs/shot-*.png
 .tmp/
+docs/shot-*.png
